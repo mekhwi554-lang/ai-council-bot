@@ -1,52 +1,108 @@
 # AI Council Bot (`ai-council-bot`)
 
-A lightweight Telegram bot running on **Cloudflare Workers** that orchestrates a structured multi-model debate across **Grok**, **GPT**, **Claude**, and **Gemini** via OpenRouter—built to run from a phone with zero server maintenance.
+[![test](https://github.com/mekhwi554-lang/ai-council-bot/actions/workflows/test.yml/badge.svg)](https://github.com/mekhwi554-lang/ai-council-bot/actions/workflows/test.yml)
 
-Because Telegram blocks bots from talking to each other in group chats, a single Worker coordinates the full debate pipeline in parallel and delivers each round cleanly to one chat.
+A lightweight Telegram bot on **Cloudflare Workers** with two jobs:
 
-## How It Works
+1. **AI Council** — **Grok**, **GPT**, **Claude**, and **Gemini** answer the same question in parallel, review each other, and **Grok chairs** the final summary.
+2. **Grok market assistant** — `/btc` turns live BTC options open interest (Deribit + OKX) into a Grok-written brief, and `/check` has Grok fact-check a fast-spreading market rumor against sources.
 
-1. **Round 1 — Parallel Answers**: Sends your prompt simultaneously to 4 models (`x-ai/grok-4.7`, `openai/gpt-5.6-terra`, `anthropic/claude-sonnet-5.5`, `google/gemini-4-carbon`) using `Promise.all`.
-2. **Round 2 — Peer Review**: Feeds all Round 1 responses back to every model so each AI critiques gaps, catches errors, and refines its conclusion in ≤ 5 lines.
-3. **Final Synthesis**: A configurable Chair model (`CHAIR`) summarizes option trade-offs, points of disagreement, and a final recommendation.
+Built and run entirely from a phone: no server, no database, one OpenRouter key.
+
+```mermaid
+flowchart LR
+  TG[Telegram chat] -->|webhook + secret header| W[Cloudflare Worker]
+  W -->|any message| C[Council: 4 models x 2 rounds]
+  C --> G1[Grok chair summary]
+  W -->|/btc| M[market.js: Deribit + OKX open interest]
+  M --> G2[Grok brief]
+  W -->|/check claim| G3[Grok + web search]
+  W -->|daily cron| M
+  G1 & G2 & G3 --> TG
+```
 
 ## Commands
 
-| Input | Mode |
+| Input | What happens |
 |---|---|
-| Any message | Full debate (4 × Round 1 → 4 × Round 2 → Chair summary) |
-| `/ask <question>` | Quick mode (1 response per model, no Round 2) |
+| Any message | Full debate: 4 × Round 1 → 4 × Round 2 → Grok chair summary |
+| `/ask <question>` | Quick mode: one answer per model, no Round 2 |
+| `/btc` | Live BTC options map (put/call walls, max pain, put/call ratio) + Grok brief |
+| `/check <claim>` | Grok searches the web and returns confirmed / partly confirmed / unconfirmed / false, with sources |
 | `/models` | Show active models and chair |
 | `/help` | Command overview |
 
-## Architecture & Files
+See [docs/sample-output.md](docs/sample-output.md) for an unedited live run of `/btc` and `/check`.
 
-- `worker.js` — Cloudflare Worker entrypoint (`fetch`), Telegram webhook routing with `X-Telegram-Bot-Api-Secret-Token` verification, `ALLOWED_CHAT_ID` allowlist, and `ctx.waitUntil` background debate execution.
-- `wrangler.toml` — Minimal Worker config (all secrets stored in Cloudflare dashboard, never in code).
-- `test.mjs` — Unit tests for routing, allowlist enforcement, message splitting (`4000` chars), and full debate flow with mock models, plus optional `LIVE=1` test mode.
+## How the council works
+
+1. **Round 1 — parallel answers:** the prompt goes to `x-ai/grok-4.7`, `openai/gpt-5.6-terra`, `anthropic/claude-sonnet-5.5`, and `google/gemini-4-carbon` at once (`Promise.all`).
+2. **Round 2 — peer review:** every model sees all Round 1 answers, points out errors or gaps, and revises its conclusion in ≤ 5 lines.
+3. **Chair synthesis:** Grok (`CHAIR`, default `x-ai/grok-4.7`) summarizes trade-offs, disagreements, and a recommendation.
+
+Models answer in the language of the question.
+
+## How the market assistant works
+
+- `market.js` pulls public, keyless endpoints: Deribit `get_book_summary_by_currency` (BTC options), OKX `public/open-interest` (BTC-USD options), and the Deribit BTC index.
+- It merges both venues by strike, drops expired contracts, and computes:
+  - the 5 largest call walls and put walls, with distance from spot
+  - put/call open-interest ratio
+  - max pain for the next sizable expiry and for the largest expiry
+- Grok gets the snapshot and writes a short positioning brief. It is told what the data cannot show (dealer positioning).
+- `/check` calls the same Grok model with OpenRouter's `:online` web search and must separate primary-source facts from unconfirmed reports.
+- Optional daily brief: uncomment the `[triggers] crons` block in `wrangler.toml` and the Worker's `scheduled()` handler posts `/btc` to every allowed chat.
+
+## Files
+
+- `worker.js` — Worker entrypoint: Telegram webhook with `X-Telegram-Bot-Api-Secret-Token` check, `ALLOWED_CHAT_ID` allowlist, council, `/btc`, `/check`, and `scheduled()`. Long jobs run in `ctx.waitUntil`.
+- `market.js` — options data fetch + pure aggregation helpers (`parseDeribit`, `parseOkx`, `maxPain`, `summarize`, `formatSnapshot`).
+- `wrangler.toml` — minimal config; secrets live in the Cloudflare dashboard, never in code.
+- `test.mjs` — unit tests for routing, allowlist, message splitting, council flow, options math, and `/btc` `/check` flows with fixtures. Runs in CI on every push.
 
 ## Setup (Cloudflare Workers)
 
 1. Create a Telegram bot via `@BotFather` (`/newbot`) and copy the bot token.
-2. Create an OpenRouter API key at `openrouter.ai`.
-3. Deploy `worker.js` as a Cloudflare Worker (`ai-council`) and add the following **Secrets** in **Settings → Variables and Secrets**:
+2. Create an OpenRouter API key at `openrouter.ai` and add credits.
+3. Deploy `worker.js` + `market.js` as a Cloudflare Worker and add these **Secrets** in **Settings → Variables and Secrets**:
    - `TELEGRAM_TOKEN` — Telegram bot token
    - `OPENROUTER_KEY` — OpenRouter API key
-   - `WEBHOOK_SECRET` — Random secret string for webhook header verification
-   - `ALLOWED_CHAT_ID` — Comma-separated allowed Telegram chat IDs
-4. *(Optional)* Override `MODELS` (`Name=model_id,...`) or `CHAIR` (`model_id`) as environment variables.
-5. Register the Telegram webhook:
+   - `WEBHOOK_SECRET` — random string for webhook header verification
+   - `ALLOWED_CHAT_ID` — comma-separated allowed Telegram chat IDs
+4. *(Optional)* variables: `MODELS` (`Name=model_id,...`), `CHAIR` (model id), `GROK_MODEL` (model for `/btc` and `/check`).
+5. Register the webhook:
    ```text
    https://api.telegram.org/bot<TELEGRAM_TOKEN>/setWebhook?url=<WORKER_URL>&secret_token=<WEBHOOK_SECRET>
    ```
 
-## Local Tests
+## Tests
 
 ```bash
-node test.mjs
-LIVE=1 OPENROUTER_KEY=... node test.mjs "Your question"
+node test.mjs                                        # unit tests, no network
+LIVE=1 OPENROUTER_KEY=... node test.mjs "question"   # full live council
+LIVE=btc OPENROUTER_KEY=... node test.mjs            # live /btc
+LIVE=check OPENROUTER_KEY=... node test.mjs "claim"  # live /check
 ```
 
-## What's Next (Building with Grok)
+Behind an HTTPS proxy, add `NODE_USE_ENV_PROXY=1` (Node ≥ 22.21).
 
-Expanding the bot into a real-time crypto market assistant by pairing live derivatives data (options open interest by strike, max pain, put/call ratios from Deribit/OKX) with **Grok's real-time X search** to fact-check fast-moving market rumors against primary filings and on-chain/market data, with Grok serving as both the real-time research layer and Chair model.
+## Roadmap
+
+**Done**
+- Multi-model council with Grok as chair
+- `/btc`: live Deribit + OKX options map with a Grok brief
+- `/check`: Grok rumor fact-check with sources
+- Daily brief via Cloudflare cron, CI tests
+
+**Next**
+- Use xAI's native API with X search directly, so `/check` can read the X posts where rumors start, not only the web
+- Track open-interest changes day over day (which walls are being added or closed)
+- Add CME and ETH options
+
+## Disclaimer
+
+Market output is informational only and not financial advice.
+
+## License
+
+MIT

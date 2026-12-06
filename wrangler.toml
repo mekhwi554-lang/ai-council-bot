@@ -6,3 +6,7 @@ compatibility_date = "2026-11-01"
 #   TELEGRAM_TOKEN, OPENROUTER_KEY, ALLOWED_CHAT_ID, WEBHOOK_SECRET
 # 참여 AI를 바꾸려면 일반 변수 MODELS 를 추가하세요. 예:
 #   MODELS = "🟢 GPT=openai/gpt-5.6-terra,🟠 Claude=anthropic/claude-sonnet-5.5,🟣 DeepSeek=deepseek/deepseek-v4-pro-0813"
+
+# Optional daily /btc brief to every ALLOWED_CHAT_ID (23:00 UTC = 08:00 KST):
+# [triggers]
+# crons = ["0 23 * * *"]

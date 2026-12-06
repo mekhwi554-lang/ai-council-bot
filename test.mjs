@@ -1,6 +1,7 @@
-// 실행: node ai-council/test.mjs  (실제 모델 호출: LIVE=1 OPENROUTER_KEY=... node ai-council/test.mjs "질문")
+// Run: node test.mjs   (live: LIVE=1 OPENROUTER_KEY=... node test.mjs "question"; LIVE=btc / LIVE=check "claim")
 import assert from 'node:assert';
-import { route, runCouncil, splitText, parseModels, callModel } from './worker.js';
+import { route, runCouncil, runMarket, runCheck, splitText, parseModels, callModel } from './worker.js';
+import { parseDeribit, parseOkx, maxPain, summarize, formatSnapshot, fetchMarket } from './market.js';
 
 const env = { ALLOWED_CHAT_ID: '42' };
 const upd = (id, text) => ({ message: { chat: { id }, text } });
@@ -23,10 +24,45 @@ assert.ok(sent.at(-1).startsWith('📋 최종 정리'));
 const quick = [];
 await runCouncil({ env, ask: 'Q', quick: true, send: async t => quick.push(t), call: async m => 'x' });
 assert.equal(quick.length, 5);
+
+// commands
+assert.deepEqual(route(upd(42, '/btc'), env), { chatId: '42', market: true });
+assert.equal(route(upd(42, '/check DJT margin call'), env).claim, 'DJT margin call');
+assert.ok(route(upd(42, '/check'), env).reply);
+assert.ok(!route(upd(7, '/btc'), env).market); // locked chats stay locked
+
+// market math
+const d = parseDeribit([{ instrument_name: 'BTC-5DEC26-50000-P', open_interest: 10 }]);
+assert.deepEqual(d, [{ exp: '261205', strike: 50000, type: 'P', oi: 10 }]);
+assert.deepEqual(parseOkx([{ instId: 'BTC-USD-261225-60000-C', oiCcy: '2.5' }]), [{ exp: '261225', strike: 60000, type: 'C', oi: 2.5 }]);
+const R = (exp, strike, type, oi) => ({ exp, strike, type, oi });
+assert.equal(maxPain([R('x', 10, 'C', 100), R('x', 20, 'P', 100), R('x', 15, 'C', 10), R('x', 15, 'P', 10)]), 15);
+const rows = [R('261204', 40000, 'P', 999), R('261211', 40000, 'P', 50), R('261211', 60000, 'C', 30),
+  R('261225', 50000, 'P', 400), R('261225', 70000, 'C', 500), R('261225', 45000, 'P', 100)];
+const s = summarize(rows, 45000, '261205');
+assert.equal(s.totalOi, 1080);                       // expired 261204 row dropped
+assert.equal(s.puts[0].strike, 50000);
+assert.equal(s.calls[0].strike, 70000);
+assert.deepEqual(s.expiries.map(e => e.exp), ['261211', '261225']);
+assert.ok(Math.abs(s.putCall - 550 / 530) < 1e-9);
+assert.match(formatSnapshot(s), /Put walls: \$50k 400 BTC \(\+11\.1%\)/);
+
+// /btc and /check flows with fake data and fake model
+const out = [];
+await runMarket({ env, send: async t => out.push(t), call: async (m, msgs) => `${m}|${msgs[1].content.split('\n')[0]}`, market: async () => s });
+assert.ok(out[0].startsWith('📊 BTC index $45,000'));
+assert.ok(out[1].includes('x-ai/grok-4.7|BTC index'));
+const chk = [];
+await runCheck({ env, claim: 'c', send: async t => chk.push(t), call: async m => m });
+assert.ok(chk[1].endsWith('x-ai/grok-4.7:online'));
 console.log('unit tests ok');
 
-if (process.env.LIVE) {
-  const live = { OPENROUTER_KEY: process.env.OPENROUTER_KEY || 'proxy-injected' };
+const live = { OPENROUTER_KEY: process.env.OPENROUTER_KEY || 'proxy-injected' };
+const print = async t => console.log('\n-----\n' + t);
+const liveCall = (m, msgs) => callModel(live, m, msgs);
+if (process.env.LIVE === 'btc') await runMarket({ env: live, send: print, call: liveCall });
+else if (process.env.LIVE === 'check') await runCheck({ env: live, claim: process.argv[2], send: print, call: liveCall });
+else if (process.env.LIVE) {
   await runCouncil({ env: live, ask: process.argv[2] || '하루 2시간 공부 시간이 있을 때 영어와 코딩 중 무엇을 먼저 하는 게 좋을까?',
-    quick: false, send: async t => console.log('\n-----\n' + t), call: (m, msgs) => callModel(live, m, msgs) });
+    quick: false, send: print, call: liveCall });
 }

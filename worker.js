@@ -1,6 +1,7 @@
-// AI 회의실: 텔레그램 봇 하나가 OpenRouter로 여러 AI에게 동시에 묻고 토론시킨다.
-// Cloudflare Worker (ES module). 비밀값: TELEGRAM_TOKEN, OPENROUTER_KEY, ALLOWED_CHAT_ID
-// 선택 변수: MODELS (쉼표로 구분한 "이름=모델ID"), CHAIR (정리 담당 모델ID)
+// AI Council: one Telegram bot asks several AIs in parallel via OpenRouter, lets them debate, and Grok chairs.
+// Cloudflare Worker (ES module). Secrets: TELEGRAM_TOKEN, OPENROUTER_KEY, ALLOWED_CHAT_ID, WEBHOOK_SECRET
+// Optional vars: MODELS ("Name=model_id,..."), CHAIR (model id), GROK_MODEL (model for /btc and /check)
+import { fetchMarket, formatSnapshot } from './market.js';
 
 export const DEFAULT_MODELS = [
   ['🟢 GPT', 'openai/gpt-5.6-terra'],
@@ -8,7 +9,8 @@ export const DEFAULT_MODELS = [
   ['🔵 Gemini', 'google/gemini-4-carbon'],
   ['⚫ Grok', 'x-ai/grok-4.7'],
 ];
-export const DEFAULT_CHAIR = 'anthropic/claude-sonnet-5.5';
+export const DEFAULT_CHAIR = 'x-ai/grok-4.7';
+export const DEFAULT_GROK = 'x-ai/grok-4.7';
 const MAX_TOKENS = 1500; // 답 하나의 길이 상한 (비용 상한). 생각(reasoning) 토큰도 여기 포함된다
 const TG_LIMIT = 4000;  // 텔레그램 메시지 길이 한도(4096)보다 조금 작게
 
@@ -32,7 +34,7 @@ export async function callModel(env, model, messages, fetchFn = fetch) {
   return c?.message?.content?.trim() || (c?.finish_reason === 'length' ? '(답이 길이 한도에 걸려 비어 있음)' : '(빈 답)');
 }
 
-const SYS = '너는 여러 AI가 함께 의견을 내는 회의에 참여한 조언자다. 한국어로, 핵심만 간결하게 답한다. 확실하지 않은 건 확실하지 않다고 말한다. 텔레그램에 그대로 표시되므로 마크다운 표나 # 제목은 쓰지 말고 짧은 목록으로 쓴다.';
+const SYS = 'You are an advisor in a council of AIs. Answer in the same language as the question, briefly and to the point. Say so when you are not sure. Output is shown as plain Telegram text: no markdown tables or # headings, use short lists.';
 
 // 토론 진행. ask: 질문, quick: true면 1라운드만. send(text)로 결과를 올린다.
 export async function runCouncil({ env, ask, quick, send, call }) {
@@ -51,7 +53,7 @@ export async function runCouncil({ env, ask, quick, send, call }) {
   const r2 = await Promise.all(models.map(([name, id], i) =>
     call(id, [
       { role: 'system', content: SYS },
-      { role: 'user', content: `질문: ${ask}\n\n다른 참여자들의 답:\n\n${all}\n\n너(${name})의 처음 답은 위에 있다. 다른 답에서 틀렸거나 빠진 점을 짚고, 생각이 바뀌었으면 고친 결론을 5줄 이내로 말해라.` },
+      { role: 'user', content: `Question: ${ask}\n\nAll participants' answers:\n\n${all}\n\nYour (${name}) first answer is above. Point out what the others got wrong or missed, and if you changed your mind, give your revised conclusion in 5 lines or fewer.` },
     ])));
   for (let i = 0; i < models.length; i++) await send(`${models[i][0]} (2라운드)\n\n${r2[i]}`);
 
@@ -59,9 +61,29 @@ export async function runCouncil({ env, ask, quick, send, call }) {
   const debate = models.map((m, i) => `[${m[0]} 1라운드]\n${r1[i]}\n\n[${m[0]} 2라운드]\n${r2[i]}`).join('\n\n');
   const final = await call(env.CHAIR || DEFAULT_CHAIR, [
     { role: 'system', content: SYS },
-    { role: 'user', content: `질문: ${ask}\n\n토론 내용:\n\n${debate}\n\n의장으로서 정리해라. 형식:\n1) 선택지별 장단점\n2) 의견이 갈린 지점\n3) 추천과 이유 (최종 결정은 사용자가 한다)` },
+    { role: 'user', content: `Question: ${ask}\n\nDebate:\n\n${debate}\n\nAs the chair, summarize in this format:\n1) Pros and cons of each option\n2) Where the council disagreed\n3) Recommendation and why (the user makes the final call)` },
   ]);
   await send(`📋 최종 정리\n\n${final}`);
+}
+
+const MARKET_SYS = 'You are a crypto derivatives analyst. You get a live BTC options open-interest snapshot (Deribit + OKX). In the language of the request (default English), write a short brief: where price sits between the biggest put and call walls, what the nearest large expiry and its max pain imply, and what the put/call ratio says about positioning. Mention that walls can act as support or as acceleration points depending on dealer positioning, which this data cannot show. Plain text, short lists, no markdown tables. End with: Not financial advice.';
+const CHECK_SYS = 'You are a fact-checker for fast-moving market rumors. Search the web and X-linked news, separate what primary sources (filings, official statements, on-chain or exchange data) confirm from what is unconfirmed, and give a verdict: confirmed / partly confirmed / unconfirmed / false. Answer in the language of the claim. Plain text, short lists, list source URLs at the end.';
+
+// /btc: live options snapshot -> Grok brief
+export async function runMarket({ env, send, call, market = () => fetchMarket() }) {
+  const snap = formatSnapshot(await market());
+  await send(`📊 ${snap}`);
+  const brief = await call(env.GROK_MODEL || DEFAULT_GROK, [
+    { role: 'system', content: MARKET_SYS }, { role: 'user', content: snap }]);
+  await send(`⚫ Grok\n\n${brief}`);
+}
+
+// /check <claim>: Grok with web search (OpenRouter ':online')
+export async function runCheck({ env, claim, send, call }) {
+  await send('🔎 Grok is checking sources...');
+  const out = await call(`${env.GROK_MODEL || DEFAULT_GROK}:online`, [
+    { role: 'system', content: CHECK_SYS }, { role: 'user', content: claim }]);
+  await send(`⚫ Grok fact-check\n\n${out}`);
 }
 
 export function splitText(t, n = TG_LIMIT) {
@@ -88,7 +110,12 @@ export function route(update, env) {
   const allowed = String(env.ALLOWED_CHAT_ID || '').split(',').map(s => s.trim()).filter(Boolean);
   if (!allowed.includes(chatId)) return { chatId, reply: `이 봇은 잠겨 있어요. 이 대화의 ID: ${chatId}` };
   if (text === '/start' || text === '/help')
-    return { chatId, reply: '그냥 질문을 보내면 토론 모드(답 → 서로 검토 → 정리)로 진행해요.\n/ask 질문 : 한 번씩만 답하는 빠른 모드\n/models : 참여 AI 보기' };
+    return { chatId, reply: '그냥 질문을 보내면 토론 모드(답 → 서로 검토 → 정리)로 진행해요.\n/ask 질문 : 한 번씩만 답하는 빠른 모드\n/btc : 비트코인 옵션 지도 + Grok 브리핑\n/check 소문 : Grok이 출처를 찾아 사실 확인\n/models : 참여 AI 보기' };
+  if (text === '/btc' || text.startsWith('/btc@')) return { chatId, market: true };
+  if (text.startsWith('/check')) {
+    const claim = text.replace(/^\/check(@\w+)?\s*/, '');
+    return claim ? { chatId, claim } : { chatId, reply: '확인할 내용을 같이 적어 주세요. 예: /check 트럼프 미디어가 마진콜로 2500만 달러를 넣었다' };
+  }
   if (text === '/models')
     return { chatId, reply: parseModels(env.MODELS).map(m => `${m[0]}: ${m[1]}`).join('\n') + `\n정리 담당: ${env.CHAIR || DEFAULT_CHAIR}\n바꾸려면 Cloudflare에서 MODELS 변수를 수정하세요.` };
   const quick = text.startsWith('/ask');
@@ -107,10 +134,19 @@ export default {
     const job = route(await req.json().catch(() => ({})), env);
     if (job) {
       const send = t => tgSend(env, job.chatId, t);
+      const call = (m, msgs) => callModel(env, m, msgs);
       ctx.waitUntil(job.reply ? send(job.reply)
-        : runCouncil({ env, ask: job.ask, quick: job.quick, send, call: (m, msgs) => callModel(env, m, msgs) })
+        : (job.market ? runMarket({ env, send, call })
+          : job.claim ? runCheck({ env, claim: job.claim, send, call })
+          : runCouncil({ env, ask: job.ask, quick: job.quick, send, call }))
             .catch(e => send(`(오류: ${e.message})`)));
     }
     return new Response('ok'); // 텔레그램에는 바로 응답, 토론은 백그라운드로
+  },
+  // Daily brief: enable with [triggers] crons in wrangler.toml
+  async scheduled(event, env, ctx) {
+    const call = (m, msgs) => callModel(env, m, msgs);
+    for (const chatId of String(env.ALLOWED_CHAT_ID || '').split(',').map(s => s.trim()).filter(Boolean))
+      ctx.waitUntil(runMarket({ env, send: t => tgSend(env, chatId, t), call }).catch(e => tgSend(env, chatId, `(오류: ${e.message})`)));
   },
 };
