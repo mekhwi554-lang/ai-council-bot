@@ -34,6 +34,8 @@ flowchart LR
 
 See [docs/sample-output.md](docs/sample-output.md) for an unedited live run of `/btc` and `/check`.
 
+<img src="docs/demo-btc.png" width="49%" alt="/btc live output"> <img src="docs/demo-check.png" width="49%" alt="/check live output">
+
 ## How the council works
 
 1. **Round 1 — parallel answers:** the prompt goes to `x-ai/grok-4.7`, `openai/gpt-5.6-terra`, `anthropic/claude-sonnet-5.5`, and `google/gemini-4-carbon` at once (`Promise.all`).
@@ -87,6 +89,9 @@ LIVE=check OPENROUTER_KEY=... node test.mjs "claim"  # live /check
 Behind an HTTPS proxy, add `NODE_USE_ENV_PROXY=1` (Node ≥ 22.21).
 
 ## Roadmap
+
+Full, ordered list: [docs/ROADMAP.md](docs/ROADMAP.md)
+
 
 **Done**
 - Multi-model council with Grok as chair
