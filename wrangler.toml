@@ -1,0 +1,8 @@
+name = "ai-council"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+# 비밀값은 여기 쓰지 말고 Cloudflare 대시보드(설정 → 변수 및 비밀)에 등록하세요:
+#   TELEGRAM_TOKEN, OPENROUTER_KEY, ALLOWED_CHAT_ID, WEBHOOK_SECRET
+# 참여 AI를 바꾸려면 일반 변수 MODELS 를 추가하세요. 예:
+#   MODELS = "🟢 GPT=openai/gpt-5.6-terra,🟠 Claude=anthropic/claude-sonnet-5.5,🟣 DeepSeek=deepseek/deepseek-v4-pro-0813"
