@@ -29,6 +29,7 @@ flowchart LR
 | `/ask <question>` | Quick mode: one answer per model, no Round 2 |
 | `/btc` | Live BTC options map (put/call walls, max pain, put/call ratio) + Grok brief |
 | `/check <claim>` | Grok searches the web and returns confirmed / partly confirmed / unconfirmed / false, with sources |
+| TradingView alert | `POST /tv?key=<TV_SECRET>` (alert webhook URL): the alert message is forwarded to every allowed chat within about a second |
 | `/models` | Show active models and chair |
 | `/help` | Command overview |
 
@@ -71,8 +72,9 @@ Models answer in the language of the question.
    - `OPENROUTER_KEY` — OpenRouter API key
    - `WEBHOOK_SECRET` — random string for webhook header verification
    - `ALLOWED_CHAT_ID` — comma-separated allowed Telegram chat IDs
-4. *(Optional)* variables: `MODELS` (`Name=model_id,...`), `CHAIR` (model id), `GROK_MODEL` (model for `/btc` and `/check`).
-5. Register the webhook:
+4. *(Optional)* TradingView alerts: add a random `TV_SECRET` secret, then set the alert's webhook URL to `<WORKER_URL>/tv?key=<TV_SECRET>` (TradingView Essential plan or higher, with 2FA on). Without `TV_SECRET` the endpoint returns 403.
+5. *(Optional)* variables: `MODELS` (`Name=model_id,...`), `CHAIR` (model id), `GROK_MODEL` (model for `/btc` and `/check`).
+6. Register the webhook:
    ```text
    https://api.telegram.org/bot<TELEGRAM_TOKEN>/setWebhook?url=<WORKER_URL>&secret_token=<WEBHOOK_SECRET>
    ```

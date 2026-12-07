@@ -1,6 +1,6 @@
 // Run: node test.mjs   (live: LIVE=1 OPENROUTER_KEY=... node test.mjs "question"; LIVE=btc / LIVE=check "claim")
 import assert from 'node:assert';
-import { route, runCouncil, runMarket, runCheck, splitText, parseModels, callModel } from './worker.js';
+import { route, tvAlert, runCouncil, runMarket, runCheck, splitText, parseModels, callModel } from './worker.js';
 import { parseDeribit, parseOkx, maxPain, summarize, formatSnapshot, fetchMarket } from './market.js';
 
 const env = { ALLOWED_CHAT_ID: '42' };
@@ -30,6 +30,13 @@ assert.deepEqual(route(upd(42, '/btc'), env), { chatId: '42', market: true });
 assert.equal(route(upd(42, '/check DJT margin call'), env).claim, 'DJT margin call');
 assert.ok(route(upd(42, '/check'), env).reply);
 assert.ok(!route(upd(7, '/btc'), env).market); // locked chats stay locked
+
+// TradingView webhook
+const tvEnv = { TV_SECRET: 's3', ALLOWED_CHAT_ID: '42, 43' };
+assert.deepEqual(tvAlert('https://w.dev/tv?key=s3', 'BTC x5.2', tvEnv), { chatIds: ['42', '43'], text: '🔔 BTC x5.2' });
+assert.equal(tvAlert('https://w.dev/tv?key=bad', 'x', tvEnv), null);
+assert.equal(tvAlert('https://w.dev/tv?key=', 'x', { ALLOWED_CHAT_ID: '42' }), null); // no TV_SECRET = off
+assert.equal(tvAlert('https://w.dev/tv?key=s3', 'a'.repeat(9000), tvEnv).text.length, '🔔 '.length + 4000);
 
 // market math
 const d = parseDeribit([{ instrument_name: 'BTC-5DEC26-50000-P', open_interest: 10 }]);

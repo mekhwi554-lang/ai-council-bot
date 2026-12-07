@@ -125,9 +125,23 @@ export function route(update, env) {
   return { chatId, ask, quick };
 }
 
+// TradingView alert webhook: POST /tv?key=TV_SECRET, body = alert message. null = reject.
+export function tvAlert(url, body, env) {
+  const key = new URL(url).searchParams.get('key');
+  if (!env.TV_SECRET || key !== env.TV_SECRET) return null;
+  const chatIds = String(env.ALLOWED_CHAT_ID || '').split(',').map(s => s.trim()).filter(Boolean);
+  return { chatIds, text: '🔔 ' + String(body || '(빈 알람)').slice(0, 4000) };
+}
+
 export default {
   async fetch(req, env, ctx) {
     if (req.method !== 'POST') return new Response('AI 회의실 봇이 동작 중이에요.');
+    if (new URL(req.url).pathname === '/tv') {
+      const a = tvAlert(req.url, await req.text(), env);
+      if (!a) return new Response('forbidden', { status: 403 });
+      ctx.waitUntil(Promise.all(a.chatIds.map(id => tgSend(env, id, a.text))));
+      return new Response('ok');
+    }
     // 웹훅 주소를 아는 사람만 보낼 수 있게 텔레그램 비밀 헤더를 확인 (설정했을 때만)
     if (env.WEBHOOK_SECRET && req.headers.get('X-Telegram-Bot-Api-Secret-Token') !== env.WEBHOOK_SECRET)
       return new Response('forbidden', { status: 403 });
