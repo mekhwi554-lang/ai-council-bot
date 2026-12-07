@@ -126,11 +126,13 @@ export function route(update, env) {
 }
 
 // TradingView alert webhook: POST /tv?key=TV_SECRET, body = alert message. null = reject.
-export function tvAlert(url, body, env) {
+export function tvAlert(url, body, env, now = new Date()) {
   const key = new URL(url).searchParams.get('key');
   if (!env.TV_SECRET || key !== env.TV_SECRET) return null;
   const chatIds = String(env.ALLOWED_CHAT_ID || '').split(',').map(s => s.trim()).filter(Boolean);
-  return { chatIds, text: '🔔 ' + String(body || '(빈 알람)').slice(0, 4000) };
+  // time the Worker received it (KST), to compare against TradingView's own push
+  const t = now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Seoul', hour12: false });
+  return { chatIds, text: `🔔 [${t} 수신] ` + String(body || '(빈 알람)').slice(0, 4000) };
 }
 
 export default {

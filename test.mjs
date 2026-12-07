@@ -33,10 +33,11 @@ assert.ok(!route(upd(7, '/btc'), env).market); // locked chats stay locked
 
 // TradingView webhook
 const tvEnv = { TV_SECRET: 's3', ALLOWED_CHAT_ID: '42, 43' };
-assert.deepEqual(tvAlert('https://w.dev/tv?key=s3', 'BTC x5.2', tvEnv), { chatIds: ['42', '43'], text: '🔔 BTC x5.2' });
+const at = new Date('2026-12-07T10:07:05Z'); // 19:07:05 KST
+assert.deepEqual(tvAlert('https://w.dev/tv?key=s3', 'BTC x5.2', tvEnv, at), { chatIds: ['42', '43'], text: '🔔 [19:07:05 수신] BTC x5.2' });
 assert.equal(tvAlert('https://w.dev/tv?key=bad', 'x', tvEnv), null);
 assert.equal(tvAlert('https://w.dev/tv?key=', 'x', { ALLOWED_CHAT_ID: '42' }), null); // no TV_SECRET = off
-assert.equal(tvAlert('https://w.dev/tv?key=s3', 'a'.repeat(9000), tvEnv).text.length, '🔔 '.length + 4000);
+assert.equal(tvAlert('https://w.dev/tv?key=s3', 'a'.repeat(9000), tvEnv, at).text.length, '🔔 [19:07:05 수신] '.length + 4000);
 
 // market math
 const d = parseDeribit([{ instrument_name: 'BTC-5DEC26-50000-P', open_interest: 10 }]);
